@@ -11,7 +11,7 @@ namespace AssemblyZero.Unity.EP04
 {
     public sealed partial class HardwareHud : MonoBehaviour
     {
-        private HardwareGame game;private Canvas canvas;private RectTransform drawer,content,pause,modal,build,goals,notices,toast;
+        private HardwareGame game;private Canvas canvas;private CanvasGroup hudGroup;private RectTransform drawer,content,pause,modal,build,goals,notices,toast;
         private TMP_Text top,goal,notice,details,selection,guideAction,speedLabel,toastText;private int material=HardwareCatalog.Heat,quantity=6,delivery;private float zoom=1;private bool confirmNew;
         private readonly Color panel=new Color(.055f,.09f,.135f,.97f),ink=new Color(.88f,.94f,.97f),accent=HardwareVisualCatalog.Cyan;
         private static readonly Color Gold=new Color(.95f,.64f,.23f),Good=new Color(.22f,.78f,.52f),Bad=new Color(.92f,.33f,.27f);
@@ -53,7 +53,7 @@ namespace AssemblyZero.Unity.EP04
         private void OnDestroy(){if(roundedPanel!=null)Destroy(roundedPanel);if(panelTexture!=null)Destroy(panelTexture);}
         public void Initialize(HardwareGame g)
         {
-            game=g;canvas=new GameObject("Hardware HUD",typeof(Canvas),typeof(UnityEngine.UI.CanvasScaler),typeof(UnityEngine.UI.GraphicRaycaster)).GetComponent<Canvas>();canvas.transform.SetParent(transform,false);canvas.renderMode=RenderMode.ScreenSpaceOverlay;
+            game=g;canvas=new GameObject("Hardware HUD",typeof(Canvas),typeof(UnityEngine.UI.CanvasScaler),typeof(UnityEngine.UI.GraphicRaycaster),typeof(CanvasGroup)).GetComponent<Canvas>();canvas.transform.SetParent(transform,false);canvas.renderMode=RenderMode.ScreenSpaceOverlay;hudGroup=canvas.GetComponent<CanvasGroup>();
             var scaler=canvas.GetComponent<UnityEngine.UI.CanvasScaler>();scaler.uiScaleMode=UnityEngine.UI.CanvasScaler.ScaleMode.ScaleWithScreenSize;scaler.referenceResolution=new Vector2(1920,1080);scaler.matchWidthOrHeight=.5f;
             if(FindAnyObjectByType<EventSystem>()==null)new GameObject("Hardware EventSystem",typeof(EventSystem),typeof(InputSystemUIInputModule));
             var bar=Box("Status",canvas.transform);Anchor(bar,new Vector2(0,1),Vector2.one,new Vector2(0,-56),Vector2.zero);var row=Row(bar);
@@ -62,7 +62,7 @@ namespace AssemblyZero.Unity.EP04
             eventText=Chip(row,"bolt",new Color(.95f,.85f,.45f),260,out eventChip);eventChip.GetComponent<UnityEngine.UI.LayoutElement>().flexibleWidth=1;
             timeText=Chip(row,"clock",ink,96,out _);factoryText=Chip(row,"factory",ink,84,out _);
             Button(row,"工厂",()=>{game.ChangeFactory();},70);speedLabel=Button(row,"速度 1×",game.CycleSpeed,105,40,"speed").GetComponentInChildren<TMP_Text>();Button(row,"菜单",game.TogglePause,70);
-            Button(row,"创始人现场",()=>game.Founder?.OpenArchive(),130);
+            Button(row,"剧场档案",()=>game.Founder?.OpenArchive(),116,40,"founder");
             var nav=Box("Navigation",canvas.transform);Anchor(nav,new Vector2(0,1),new Vector2(0,1),new Vector2(8,-72-Pages.Length*64-16),new Vector2(68,-72));var list=Column(nav);
             foreach(var label in Pages)
             {
@@ -137,6 +137,7 @@ namespace AssemblyZero.Unity.EP04
                 default:Line(0,8,26,5);Line(-9,-2,3,15);Line(9,-2,3,15);Line(0,-9,24,3);break;
             }
         }
+        public void SetNarrativeStage(bool stageOpen){if(hudGroup==null)return;hudGroup.alpha=stageOpen?0f:1f;hudGroup.blocksRaycasts=!stageOpen;hudGroup.interactable=!stageOpen;}
         public void ShowPause(bool value){modal.gameObject.SetActive(value);if(value){EndEquipmentDrag();modal.SetAsLastSibling();}}
         public void ShowSettlement(Settlement s)
         {

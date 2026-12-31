@@ -11,9 +11,11 @@ namespace AssemblyZero.Unity.Editor
             importer.textureType=TextureImporterType.Default;
             importer.alphaSource=TextureImporterAlphaSource.FromInput;
             importer.alphaIsTransparency=true;
+            importer.isReadable=true;
             importer.mipmapEnabled=false;
-            importer.maxTextureSize=4096;
-            importer.textureCompression=TextureImporterCompression.CompressedHQ;
+            importer.maxTextureSize=2048;
+            importer.filterMode=UnityEngine.FilterMode.Bilinear;
+            importer.textureCompression=TextureImporterCompression.Uncompressed;
             importer.wrapMode=UnityEngine.TextureWrapMode.Clamp;
         }
     }

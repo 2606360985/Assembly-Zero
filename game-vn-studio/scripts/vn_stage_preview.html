@@ -1,0 +1,569 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Game VN Studio — 2.5D Cutout Stage Previewer</title>
+<style>
+  :root {
+    --cyan: #16b8d1;
+    --gold: #f5a638;
+    --coral: #ff4d6d;
+    --mint: #38d58b;
+    --slate: rgba(9, 18, 29, 0.94);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+  body {
+    background: #070d14;
+    color: #ecf4fa;
+    font-family: "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  header {
+    background: #0b1520;
+    border-bottom: 2px solid var(--cyan);
+    padding: 8px 16px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: center;
+    font-size: 13px;
+    z-index: 20;
+  }
+  header strong { color: var(--cyan); letter-spacing: 0.5px; margin-right: 6px; }
+  select, button, label.file-btn {
+    background: #122233;
+    color: #e8f3fa;
+    border: 1px solid rgba(22, 184, 209, 0.55);
+    border-radius: 5px;
+    padding: 5px 10px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  button:hover, label.file-btn:hover { background: #1a354d; border-color: var(--gold); }
+  button.accent { background: #3b220c; border-color: var(--gold); color: #ffd591; }
+  input[type="file"] { display: none; }
+  #viewport {
+    flex: 1;
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+  }
+  canvas#stage {
+    width: min(100vw, calc((100vh - 52px) * 16 / 9));
+    height: min(calc(100vh - 52px), calc(100vw * 9 / 16));
+    box-shadow: 0 18px 60px rgba(0,0,0,0.75);
+    border: 1px solid rgba(255,255,255,0.08);
+    background: #0e1822;
+  }
+  .drop-hint {
+    position: absolute;
+    bottom: 10px;
+    right: 16px;
+    font-size: 12px;
+    color: rgba(200, 222, 238, 0.55);
+    pointer-events: none;
+  }
+</style>
+</head>
+<body>
+<header>
+  <strong>⚡ GAME VN STUDIO PREVIEW</strong>
+  <label class="file-btn">+ 导入角色2x2 PNG <input type="file" id="charInput" accept="image/*" multiple /></label>
+  <label class="file-btn">+ 导入镂空道具 PNG <input type="file" id="propInput" accept="image/*" multiple /></label>
+  <span>模式:</span>
+  <select id="modeSel">
+    <option value="stage">主舞台 (3D推镜景深 + 双立牌)</option>
+    <option value="banter">实时小剧场 (产线不暂停侧边切入)</option>
+  </select>
+  <span>左立牌:</span>
+  <select id="leftActorSel"></select>
+  <select id="leftPoseSel">
+    <option value="0">动作 0 (左上)</option>
+    <option value="1">动作 1 (右上)</option>
+    <option value="2">动作 2 (左下)</option>
+    <option value="3">动作 3 (右下)</option>
+  </select>
+  <span>右立牌:</span>
+  <select id="rightActorSel"></select>
+  <select id="rightPoseSel">
+    <option value="0">动作 0 (左上)</option>
+    <option value="1">动作 1 (右上)</option>
+    <option value="2">动作 2 (左下)</option>
+    <option value="3">动作 3 (右下)</option>
+  </select>
+  <span>镂空道具:</span>
+  <select id="propSel"></select>
+  <span>说话方:</span>
+  <select id="speakerSel">
+    <option value="left">左侧角色说话</option>
+    <option value="right">右侧角色说话</option>
+    <option value="boss">第一人称幕后厂长</option>
+  </select>
+  <button id="bgBtn">背景: 模拟实机景深</button>
+  <button class="accent" id="popBtn">弹簧入场</button>
+  <button class="accent" id="slamBtn">拍桌震屏!</button>
+</header>
+<div id="viewport">
+  <canvas id="stage" width="1920" height="1080"></canvas>
+  <div class="drop-hint">可直接拖入透明 PNG（文件名含 prop_ 自动识别为镂空道具，其余按 2x2 角色图集切分）</div>
+</div>
+
+<script>
+const INJECTED_BUNDLE = /*__VN_BUNDLE_INJECT__*/null;
+
+const canvas = document.getElementById('stage');
+const ctx = canvas.getContext('2d');
+const silCanvas = document.createElement('canvas');
+const silCtx = silCanvas.getContext('2d');
+
+const PALETTE = ['#16b8d1', '#f5a638', '#ff4d6d', '#38d58b', '#749eff'];
+const state = {
+  characters: [],
+  props: [{ id: '(无道具)', img: null }],
+  mode: 'stage',
+  leftIdx: 0,
+  leftPose: 0,
+  rightIdx: 1,
+  rightPose: 0,
+  propIdx: 0,
+  speaker: 'left',
+  checkerBg: false,
+  entranceT: 1,
+  shakeT: 0,
+  typeChars: 0,
+  lineText: '看到没？不用全屏壁纸遮挡实机画面，2.5D 错位霓虹剪影立牌 + 中央悬浮镂空特写，整个画面瞬间活过来了！',
+};
+
+function outBack(t) {
+  const c = 1.70158;
+  return 1 + (c + 1) * Math.pow(t - 1, 3) + c * Math.pow(t - 1, 2);
+}
+
+function makeDemoSheet(name, mainColor) {
+  const c = document.createElement('canvas');
+  c.width = 1024; c.height = 1024;
+  const g = c.getContext('2d');
+  const poses = [
+    { tilt: -0.05, arm: -35, label: 'SMIRK' },
+    { tilt: 0.06, arm: -75, label: 'PANIC!' },
+    { tilt: -0.02, arm: -15, label: 'FOCUS' },
+    { tilt: 0.04, arm: -95, label: 'CHEER!' }
+  ];
+  poses.forEach((p, idx) => {
+    const ox = (idx % 2) * 512 + 256;
+    const oy = Math.floor(idx / 2) * 512 + 500;
+    g.save();
+    g.translate(ox, oy);
+    g.rotate(p.tilt);
+    g.lineWidth = 14;
+    g.strokeStyle = '#0d1117';
+    g.fillStyle = mainColor;
+    // Torso
+    g.beginPath();
+    g.moveTo(-115, 0); g.lineTo(-92, -230); g.lineTo(92, -230); g.lineTo(115, 0);
+    g.closePath(); g.fill(); g.stroke();
+    // Head
+    g.fillStyle = '#f6d6bd';
+    g.beginPath(); g.arc(0, -310, 74, 0, Math.PI * 2); g.fill(); g.stroke();
+    // Visor
+    g.fillStyle = '#16b8d1';
+    g.fillRect(-52, -330, 104, 28); g.strokeRect(-52, -330, 104, 28);
+    // Expressive arm
+    g.save();
+    g.translate(82, -195);
+    g.rotate(p.arm * Math.PI / 180);
+    g.fillStyle = mainColor;
+    g.fillRect(0, -22, 128, 44); g.strokeRect(0, -22, 128, 44);
+    g.restore();
+    g.restore();
+  });
+  const img = new Image();
+  img.src = c.toDataURL();
+  return { id: name, cols: 2, rows: 2, img };
+}
+
+function makeDemoProp() {
+  const c = document.createElement('canvas');
+  c.width = 512; c.height = 512;
+  const g = c.getContext('2d');
+  g.save();
+  g.translate(256, 256);
+  g.rotate(-0.18);
+  g.lineWidth = 14; g.strokeStyle = '#0d1117';
+  g.fillStyle = '#243447';
+  g.fillRect(-150, -180, 300, 360); g.strokeRect(-150, -180, 300, 360);
+  g.fillStyle = '#f5eedc';
+  g.fillRect(-124, -140, 248, 296); g.strokeRect(-124, -140, 248, 296);
+  g.fillStyle = '#16b8d1'; g.fillRect(-96, -95, 160, 22);
+  g.fillStyle = '#f5a638'; g.fillRect(-96, -58, 110, 16);
+  g.strokeStyle = '#ff4d6d'; g.lineWidth = 6; g.setLineDash([12, 8]);
+  g.strokeRect(20, 48, 82, 82);
+  g.restore();
+  const img = new Image();
+  img.src = c.toDataURL();
+  return { id: 'prop_demo_contract', img };
+}
+
+function drawSilhouetteSlice(img, sx, sy, sw, sh, dx, dy, dw, dh, solidColor, alpha) {
+  silCanvas.width = Math.max(1, Math.round(dw));
+  silCanvas.height = Math.max(1, Math.round(dh));
+  silCtx.clearRect(0, 0, silCanvas.width, silCanvas.height);
+  silCtx.globalCompositeOperation = 'source-over';
+  silCtx.drawImage(img, sx, sy, sw, sh, 0, 0, silCanvas.width, silCanvas.height);
+  silCtx.globalCompositeOperation = 'source-in';
+  silCtx.fillStyle = solidColor;
+  silCtx.fillRect(0, 0, silCanvas.width, silCanvas.height);
+
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.drawImage(silCanvas, dx, dy);
+  ctx.restore();
+}
+
+function drawSimulated3DWorld(t) {
+  if (state.checkerBg) {
+    const sz = 40;
+    for (let y = 0; y < 1080; y += sz) {
+      for (let x = 0; x < 1920; x += sz) {
+        ctx.fillStyle = ((x / sz + y / sz) % 2 === 0) ? '#15202b' : '#0f1720';
+        ctx.fillRect(x, y, sz, sz);
+      }
+    }
+    return;
+  }
+  const grad = ctx.createLinearGradient(0, 0, 0, 1080);
+  grad.addColorStop(0, '#1e313b');
+  grad.addColorStop(0.55, '#2b424d');
+  grad.addColorStop(1, '#101c26');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 1920, 1080);
+
+  // Simulated isometric factory grid + moving conveyor items + bokeh circles
+  ctx.save();
+  ctx.translate(960 + Math.sin(t * 0.5) * 18, 470 + Math.cos(t * 0.4) * 10);
+  ctx.scale(1, 0.55);
+  ctx.rotate(Math.PI / 4);
+  ctx.strokeStyle = 'rgba(22, 184, 209, 0.16)';
+  ctx.lineWidth = 3;
+  for (let i = -520; i <= 520; i += 80) {
+    ctx.beginPath(); ctx.moveTo(i, -520); ctx.lineTo(i, 520); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(-520, i); ctx.lineTo(520, i); ctx.stroke();
+  }
+  // Conveyor track
+  ctx.strokeStyle = '#141e28'; ctx.lineWidth = 34;
+  ctx.strokeRect(-240, -240, 480, 480);
+  for (let k = 0; k < 6; k++) {
+    const prog = ((t * 0.22 + k / 6) % 1) * 4;
+    let px = -240, py = -240;
+    if (prog < 1) { px = -240 + prog * 480; py = -240; }
+    else if (prog < 2) { px = 240; py = -240 + (prog - 1) * 480; }
+    else if (prog < 3) { px = 240 - (prog - 2) * 480; py = 240; }
+    else { px = -240; py = 240 - (prog - 3) * 480; }
+    ctx.fillStyle = k % 2 === 0 ? '#16b8d1' : '#f5a638';
+    ctx.fillRect(px - 18, py - 18, 36, 36);
+  }
+  ctx.restore();
+
+  // Edge bokeh vignette
+  const vig = ctx.createRadialGradient(960, 500, 340, 960, 540, 1120);
+  vig.addColorStop(0, 'rgba(6,12,20,0)');
+  vig.addColorStop(1, 'rgba(4,9,16,0.68)');
+  ctx.fillStyle = vig;
+  ctx.fillRect(0, 0, 1920, 1080);
+}
+
+function drawStandee(charObj, poseIdx, centerX, bottomY, targetH, sideSign, active, bossSpeaking, accent, t) {
+  if (!charObj || !charObj.img || !charObj.img.complete || !charObj.img.naturalWidth) return;
+  const cols = charObj.cols || 2, rows = charObj.rows || 2;
+  const cw = charObj.img.naturalWidth / cols;
+  const ch = charObj.img.naturalHeight / rows;
+  const col = poseIdx % cols;
+  const row = Math.floor(poseIdx / cols) % rows;
+  const sx = col * cw, sy = row * ch;
+
+  const ent = outBack(Math.min(1, state.entranceT));
+  const scale = (active ? 1.05 : bossSpeaking ? 0.98 : 0.91) * (0.86 + 0.14 * ent);
+  const slideX = sideSign * 160 * (1 - Math.min(1, state.entranceT));
+  const typing = state.typeChars < state.lineText.length;
+  const talkHop = (active && typing) ? Math.abs(Math.sin(t * 22)) * 9 : 0;
+  const breath = Math.sin(t * 2.4 + (sideSign > 0 ? 1.5 : 0)) * 4.5 + talkHop;
+
+  const dh = targetH * scale;
+  const dw = dh * (cw / ch);
+
+  ctx.save();
+  ctx.translate(centerX + slideX, bottomY - breath);
+
+  // Pedestal bar
+  ctx.save();
+  ctx.rotate(-sideSign * 0.03);
+  ctx.fillStyle = 'rgba(8, 18, 29, 0.92)';
+  ctx.fillRect(-dw * 0.42, -14, dw * 0.84, 24);
+  ctx.fillStyle = accent;
+  ctx.fillRect(-dw * 0.40, -14, dw * 0.80, 5);
+  ctx.restore();
+
+  // 1. Offset vibrant solid neon graphic silhouette!
+  ctx.save();
+  ctx.rotate(-sideSign * 0.035);
+  drawSilhouetteSlice(
+    charObj.img, sx, sy, cw, ch,
+    -dw / 2 - sideSign * 16, -dh - 11, dw, dh,
+    accent, active ? 0.86 : 0.28
+  );
+  ctx.restore();
+
+  // 2. 3D Dark drop-shadow silhouette
+  drawSilhouetteSlice(
+    charObj.img, sx, sy, cw, ch,
+    -dw * 0.51 + sideSign * 9, -dh * 1.02 + 12, dw * 1.02, dh * 1.02,
+    '#040911', 0.80
+  );
+
+  // 3. Crisp cutout body
+  ctx.save();
+  ctx.rotate(active ? -sideSign * 0.022 : 0);
+  if (!active && !bossSpeaking) ctx.filter = 'brightness(0.74) saturate(0.85)';
+  ctx.drawImage(charObj.img, sx, sy, cw, ch, -dw / 2, -dh, dw, dh);
+  ctx.restore();
+
+  ctx.restore();
+}
+
+function render(ms) {
+  const t = ms * 0.001;
+  state.entranceT = Math.min(1, state.entranceT + 0.045);
+  state.typeChars = Math.min(state.lineText.length, state.typeChars + 0.75);
+  if (state.shakeT > 0) state.shakeT = Math.max(0, state.shakeT - 0.06);
+
+  ctx.clearRect(0, 0, 1920, 1080);
+  drawSimulated3DWorld(t);
+
+  const sx = state.shakeT > 0 ? Math.sin(t * 55) * state.shakeT * 18 : 0;
+  const sy = state.shakeT > 0 ? Math.cos(t * 42) * state.shakeT * 12 : 0;
+  ctx.save();
+  ctx.translate(sx, sy);
+
+  const leftChar = state.characters[state.leftIdx];
+  const rightChar = state.characters[state.rightIdx];
+  const propObj = state.props[state.propIdx];
+
+  if (state.mode === 'banter') {
+    // Non-blocking Live Side-Comms Card
+    ctx.save();
+    ctx.translate(1190, 105);
+    ctx.rotate(-0.012);
+    ctx.fillStyle = 'rgba(10, 20, 32, 0.95)';
+    ctx.strokeStyle = '#16b8d1';
+    ctx.lineWidth = 3;
+    ctx.fillRect(150, 40, 540, 165);
+    ctx.strokeRect(150, 40, 540, 165);
+    ctx.fillStyle = '#0d3140';
+    ctx.fillRect(170, 18, 280, 38);
+    ctx.strokeRect(170, 18, 280, 38);
+    ctx.fillStyle = '#16b8d1';
+    ctx.font = 'bold 20px "Microsoft YaHei", sans-serif';
+    ctx.fillText('📡 实时切入 · ' + (leftChar ? leftChar.id : 'Partner'), 186, 44);
+    ctx.fillStyle = '#eef6fc';
+    ctx.font = '22px "Microsoft YaHei", sans-serif';
+    ctx.fillText('产线照常全速运转！侧边气泡实时吐槽，零打断感！', 174, 118, 495);
+    ctx.restore();
+    drawStandee(leftChar, state.leftPose, 1285, 315, 250, -1, true, false, '#16b8d1', t);
+    ctx.restore();
+    requestAnimationFrame(render);
+    return;
+  }
+
+  // Bottom soft atmosphere gradient
+  const bGrad = ctx.createLinearGradient(0, 680, 0, 1080);
+  bGrad.addColorStop(0, 'rgba(5, 11, 18, 0)');
+  bGrad.addColorStop(1, 'rgba(5, 11, 18, 0.92)');
+  ctx.fillStyle = bGrad;
+  ctx.fillRect(0, 680, 1920, 400);
+
+  // Left & Right 2.5D Standees
+  drawStandee(leftChar, state.leftPose, 325, 865, 690, -1, state.speaker === 'left', state.speaker === 'boss', '#16b8d1', t);
+  if (rightChar) {
+    drawStandee(rightChar, state.rightPose, 1595, 865, 690, 1, state.speaker === 'right', state.speaker === 'boss', '#f5a638', t);
+  }
+
+  // Center Floating Die-Cut Hollow Prop
+  if (propObj && propObj.img && propObj.img.complete && propObj.img.naturalWidth) {
+    const bob = Math.sin(t * 2.3) * 8;
+    const rot = Math.sin(t * 1.4) * 0.04;
+    const pw = 390, ph = 390 * (propObj.img.naturalHeight / propObj.img.naturalWidth);
+    ctx.save();
+    ctx.translate(960, 445 + bob);
+    // Rotating cyber ring behind prop
+    ctx.save();
+    ctx.rotate(-t * 0.35);
+    ctx.strokeStyle = 'rgba(22, 184, 209, 0.28)';
+    ctx.lineWidth = 4;
+    ctx.setLineDash([28, 16]);
+    ctx.beginPath(); ctx.arc(0, 0, 210, 0, Math.PI * 2); ctx.stroke();
+    ctx.restore();
+
+    ctx.rotate(rot);
+    drawSilhouetteSlice(propObj.img, 0, 0, propObj.img.naturalWidth, propObj.img.naturalHeight, -pw/2 + 10, -ph/2 - 8, pw, ph, '#f5a638', 0.80);
+    drawSilhouetteSlice(propObj.img, 0, 0, propObj.img.naturalWidth, propObj.img.naturalHeight, -pw/2 - 9, -ph/2 + 12, pw, ph, '#040810', 0.82);
+    ctx.drawImage(propObj.img, -pw / 2, -ph / 2, pw, ph);
+    ctx.restore();
+  }
+
+  // Top Header Strip & Compact Mission Chip
+  ctx.fillStyle = 'rgba(8, 16, 26, 0.90)';
+  ctx.fillRect(0, 0, 1920, 76);
+  ctx.fillStyle = '#16b8d1';
+  ctx.fillRect(0, 73, 1920, 3);
+  ctx.font = 'bold 24px "Microsoft YaHei", sans-serif';
+  ctx.fillText('▍DYNAMIC VN STAGE   第一章 · 实时镜头景深舞台预览', 44, 47);
+
+  ctx.save();
+  ctx.translate(44, 98);
+  ctx.rotate(-0.008);
+  ctx.fillStyle = 'rgba(10, 21, 34, 0.92)';
+  ctx.fillRect(0, 0, 820, 58);
+  ctx.fillStyle = '#f5a638';
+  ctx.fillRect(0, 4, 8, 50);
+  ctx.fillStyle = '#d8eaf6';
+  ctx.font = '20px "Microsoft YaHei", sans-serif';
+  ctx.fillText('紧凑目标条固定于 y > 0.83 安全带 · 绝不遮挡左右立绘面部与中央镂空道具', 24, 36);
+  ctx.restore();
+
+  // Bottom Angled Dialogue Deck
+  const deckAccent = state.speaker === 'right' ? '#f5a638' : '#16b8d1';
+  const speakerName = state.speaker === 'boss' ? '幕后主理人 (你)'
+    : state.speaker === 'right' ? (rightChar ? rightChar.id : 'Guest')
+    : (leftChar ? leftChar.id : 'Partner');
+
+  ctx.save();
+  ctx.translate(960, 935);
+  ctx.rotate(-0.006);
+  ctx.fillStyle = 'rgba(9, 18, 29, 0.95)';
+  ctx.fillRect(-870, -115, 1740, 225);
+  ctx.fillStyle = deckAccent;
+  ctx.fillRect(-870, -115, 1740, 6);
+
+  // Pop-out speaker nameplate
+  ctx.save();
+  ctx.translate(-830, -142);
+  ctx.rotate(0.018);
+  ctx.fillStyle = '#102336';
+  ctx.strokeStyle = deckAccent;
+  ctx.lineWidth = 3;
+  ctx.fillRect(0, 0, 430, 58);
+  ctx.strokeRect(0, 0, 430, 58);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 27px "Microsoft YaHei", sans-serif';
+  ctx.fillText(speakerName, 24, 39);
+  ctx.restore();
+
+  if (state.speaker === 'boss') {
+    ctx.fillStyle = '#0b3847';
+    ctx.strokeStyle = '#16b8d1';
+    ctx.lineWidth = 2.5;
+    ctx.fillRect(490, -138, 340, 48);
+    ctx.strokeRect(490, -138, 340, 48);
+    ctx.fillStyle = '#16b8d1';
+    ctx.font = 'bold 20px "Microsoft YaHei", sans-serif';
+    ctx.fillText('⚡ 第一人称 · 幕后拍板视角', 518, -107);
+  }
+
+  ctx.fillStyle = '#f0f7fc';
+  ctx.font = '29px "Microsoft YaHei", sans-serif';
+  const shown = state.lineText.slice(0, Math.floor(state.typeChars));
+  ctx.fillText(shown, -810, -18, 1620);
+
+  ctx.fillStyle = deckAccent;
+  ctx.font = 'bold 22px "Microsoft YaHei", sans-serif';
+  ctx.fillText('继续  ▶', 735, 82);
+  ctx.restore();
+
+  ctx.restore();
+  requestAnimationFrame(render);
+}
+
+function refreshSelectors() {
+  const lSel = document.getElementById('leftActorSel');
+  const rSel = document.getElementById('rightActorSel');
+  const pSel = document.getElementById('propSel');
+  lSel.innerHTML = ''; rSel.innerHTML = ''; pSel.innerHTML = '';
+  state.characters.forEach((c, i) => {
+    lSel.add(new Option(c.id, i));
+    rSel.add(new Option(c.id, i));
+  });
+  state.props.forEach((p, i) => pSel.add(new Option(p.id, i)));
+  state.leftIdx = Math.min(state.leftIdx, Math.max(0, state.characters.length - 1));
+  state.rightIdx = Math.min(state.rightIdx, Math.max(0, state.characters.length - 1));
+  lSel.value = state.leftIdx;
+  rSel.value = state.rightIdx;
+  pSel.value = state.propIdx;
+}
+
+function addImageAsset(name, dataUri, isProp, cols = 2, rows = 2) {
+  const img = new Image();
+  img.src = dataUri;
+  const cleanId = name.replace(/\.[^.]+$/, '');
+  if (isProp) {
+    state.props.push({ id: cleanId, img });
+    state.propIdx = state.props.length - 1;
+  } else {
+    state.characters.push({ id: cleanId, cols, rows, img });
+    if (state.characters.length === 1) state.leftIdx = 0;
+    else state.rightIdx = state.characters.length - 1;
+  }
+  refreshSelectors();
+}
+
+function handleFiles(files, forceType) {
+  Array.from(files).forEach(file => {
+    const reader = new FileReader();
+    reader.onload = e => {
+      const isProp = forceType ? forceType === 'prop' : /^prop[_-]/i.test(file.name);
+      addImageAsset(file.name, e.target.result, isProp);
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+document.getElementById('charInput').onchange = e => handleFiles(e.target.files, 'char');
+document.getElementById('propInput').onchange = e => handleFiles(e.target.files, 'prop');
+window.addEventListener('dragover', e => e.preventDefault());
+window.addEventListener('drop', e => { e.preventDefault(); handleFiles(e.dataTransfer.files, null); });
+
+document.getElementById('modeSel').onchange = e => { state.mode = e.target.value; state.entranceT = 0; };
+document.getElementById('leftActorSel').onchange = e => { state.leftIdx = +e.target.value; state.entranceT = 0; };
+document.getElementById('leftPoseSel').onchange = e => { state.leftPose = +e.target.value; state.entranceT = 0.5; };
+document.getElementById('rightActorSel').onchange = e => { state.rightIdx = +e.target.value; state.entranceT = 0; };
+document.getElementById('rightPoseSel').onchange = e => { state.rightPose = +e.target.value; state.entranceT = 0.5; };
+document.getElementById('propSel').onchange = e => { state.propIdx = +e.target.value; };
+document.getElementById('speakerSel').onchange = e => { state.speaker = e.target.value; state.typeChars = 0; };
+document.getElementById('bgBtn').onclick = e => {
+  state.checkerBg = !state.checkerBg;
+  e.target.textContent = state.checkerBg ? '背景: 暗格Alpha质检' : '背景: 模拟实机景深';
+};
+document.getElementById('popBtn').onclick = () => { state.entranceT = 0; state.typeChars = 0; };
+document.getElementById('slamBtn').onclick = () => { state.shakeT = 1; };
+
+if (INJECTED_BUNDLE && (INJECTED_BUNDLE.characters?.length || INJECTED_BUNDLE.props?.length)) {
+  (INJECTED_BUNDLE.characters || []).forEach(c => addImageAsset(c.id, c.dataUri, false, c.cols || 2, c.rows || 2));
+  (INJECTED_BUNDLE.props || []).forEach(p => addImageAsset(p.id, p.dataUri, true));
+} else {
+  state.characters.push(makeDemoSheet('demo_partner (阿焊)', '#2d4659'));
+  state.characters.push(makeDemoSheet('demo_guest (皮衣刀客)', '#1c2026'));
+  state.props.push(makeDemoProp());
+  state.propIdx = 1;
+  refreshSelectors();
+}
+
+requestAnimationFrame(render);
+</script>
+</body>
+</html>

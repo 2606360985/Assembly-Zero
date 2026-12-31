@@ -11,6 +11,8 @@ namespace AssemblyZero.Unity.EP04
         public const float DefaultZoom=13,MinZoom=8,MaxZoom=40,ZoomStep=2f;
         private static readonly Vector3 CameraOffset=new Vector3(26,42,-29);
         private float cameraYaw,orbitFrom,orbitTarget,orbitTime=OrbitDuration;
+        private Vector3? stageFocus;
+        private float? stageZoom;
         private bool cameraFocused=true;
         private readonly System.Collections.Generic.List<RaycastResult> pointerHits=new System.Collections.Generic.List<RaycastResult>();
         public Vector3 CameraFocus=>cameraFocus;
@@ -57,9 +59,16 @@ namespace AssemblyZero.Unity.EP04
             if(!CanNavigate||direction==0)return;
             orbitFrom=cameraYaw;orbitTarget+=Mathf.Sign(direction)*45;orbitTime=0;
         }
+        public void SetStageCamera(Vector3? focus,float? zoom){stageFocus=focus;stageZoom=zoom;}
         private void UpdateCamera(float deltaTime)
         {
-            if(Truck.Manual)cameraFocus=Vector3.Lerp(cameraFocus,new Vector3((float)Truck.DriveX*1.2f,0,(float)Truck.DriveZ*1.2f),1-Mathf.Exp(-8*deltaTime));
+            if(stageFocus.HasValue)
+            {
+                var drift=new Vector3(Mathf.Sin(Time.unscaledTime*.55f)*.35f,0,Mathf.Cos(Time.unscaledTime*.42f)*.35f);
+                cameraFocus=Vector3.Lerp(cameraFocus,stageFocus.Value+drift,1-Mathf.Exp(-6.5f*deltaTime));
+                if(stageZoom.HasValue)ViewCamera.orthographicSize=Mathf.Lerp(ViewCamera.orthographicSize,stageZoom.Value,1-Mathf.Exp(-6.5f*deltaTime));
+            }
+            else if(Truck.Manual)cameraFocus=Vector3.Lerp(cameraFocus,new Vector3((float)Truck.DriveX*1.2f,0,(float)Truck.DriveZ*1.2f),1-Mathf.Exp(-8*deltaTime));
             if(CanNavigate&&orbitTime<OrbitDuration)
             {
                 orbitTime=Mathf.Min(OrbitDuration,orbitTime+deltaTime);

@@ -120,7 +120,7 @@ namespace AssemblyZero.Domain.EP04
             var settlement=new Settlement{Order=order.Id,Name=order.Name,Quantity=goods.Length,Tick=State.Tick,Income=income,Adjustment=income-OrderValue(order),Grade=grade,ReputationDelta=delta,MaterialCost=goods.Sum(g=>g.MaterialCost),ProcessingCost=goods.Sum(g=>g.ProcessingCost),FreightCost=goods.Sum(g=>g.FreightCost)};
             foreach(var n in State.Nodes.Where(n=>n.Factory==order.Factory&&n.Kind==BuildingKind.Warehouse))n.Output.RemoveAll(g=>g.ReservedOrder==order.Id);
             State.Sold+=goods.Length;State.Transactions++;Earn((int)income,"订单收入");State.Hardware.Settlements.Add(settlement);order.Phase=HardwareOrderPhase.Delivered;AdjustReputation(delta);
-            if(order.Template==1)Narrative.LastDelivery=grade==DeliveryGrade.Early?"我们提前完成了交付。客户拿到了额外的调试时间，奖金与口碑已按实际结算入账。":grade==DeliveryGrade.OnTime?"按承诺完成交付。对方的工作安排没有被打乱，正式收入和口碑已入账。":"这次迟交影响了客户安排。折扣与口碑损失已经入账，我们需要用下一次交付修复信任。";
+            if(order.Template==1)Narrative.LastDelivery=grade==DeliveryGrade.Early?"提前交货拿满 15% 奖金！许导激动得把三杯冰美式全干了，真金白银和口碑全到账啦！":grade==DeliveryGrade.OnTime?"踩点稳稳交货！没耽误人家明天早上的发布会，货款和口碑一分不少全入账！":"哎呀超时扣了 25% 违约费……还好卡够稳没被退货，下一单咱们必须把场子找回来！";
             if(order.Template>State.Hardware.ScriptedDone)State.Hardware.ScriptedDone=order.Template;
             if(order.Template==1){State.Unlocked=4;Factory(2).Discovered=true;State.Hardware.Orders.Add(NewOrder(Settings.Hardware.Orders[1],State.Hardware.NextOrder++));Log("订单板已开放；第二厂购买资格已解锁");}
             PruneOrders();
